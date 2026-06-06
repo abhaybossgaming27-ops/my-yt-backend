@@ -2,65 +2,90 @@ const express = require('express');
 const cors = require('cors');
 
 const app = express();
-app.use(cors());
-app.use(express.json());
 
-// Main Download API Endpoint
-app.post('/api/download', async (req, res) => {
-    const { url, vQuality, isAudioOnly } = req.body;
+const PORT = process.env.PORT || 3000;
+const COBALT_API_URL = 'https://api.cobalt.tools/api/json';
 
-    if (!url) {
-        return res.status(400).json({ error: "URL is required" });
-    }
+app.use(cors({
+    origin: '*',
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Accept']
+}));
 
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/', (req, res) => {
+    res.json({
+        ok: true,
+        message: 'YT backend is running'
+    });
+});
+
+app.post('/api/json', async (req, res) => {
     try {
-        // Cobalt API backup engine with rotation mechanism
-        const apiEndpoints = [
-            'https://api.cobalt.tools/api/json',
-            'https://co.wuk.sh/api/json'
-        ];
-        
-        let apiResponse;
-        let lastError;
+        const {
+            url,
+            vQuality,
+            filenamePattern,
+            isAudioOnly,
+            aFormat
+        } = req.body;
 
-        // Try different API endpoints if one fails
-        for (const endpoint of apiEndpoints) {
-            try {
-                const response = await fetch(endpoint, {
-                    method: 'POST',
-                    headers: {
-                        'Accept': 'application/json',
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        url: url,
-                        vQuality: vQuality || '1080',
-                        filenamePattern: 'classic',
-                        isAudioOnly: !!isAudioOnly,
-                        aFormat: isAudioOnly ? 'mp3' : 'best'
-                    })
-                });
-
-                if (response.ok) {
-                    apiResponse = await response.json();
-                    break; 
-                }
-            } catch (err) {
-                lastError = err;
-            }
+        if (!url) {
+            return res.status(400).json({
+                error: 'url is required'
+            });
         }
 
-        if (apiResponse && apiResponse.url) {
-            return res.json({ url: apiResponse.url, status: 'success' });
-        } else {
-            throw new Error(lastError || "All backend streaming engines are busy.");
+        const payload = {
+            url,
+            vQuality: vQuality || '1080',
+            filenamePattern: filenamePattern || 'classic',
+            isAudioOnly: Boolean(isAudioOnly),
+            aFormat: aFormat || 'best'
+        };
+
+        const cobaltResponse = await fetch(COBALT_API_URL, {
+            method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'User-Agent': 'Mozilla/5.0'
+            },
+            body: JSON.stringify(payload)
+        });
+
+        const text = await cobaltResponse.text();
+
+        let data;
+        try {
+            data = JSON.parse(text);
+        } catch (error) {
+            return res.status(502).json({
+                error: 'Invalid response from Cobalt API',
+                details: text
+            });
         }
+
+        if (!cobaltResponse.ok) {
+            return res.status(cobaltResponse.status).json({
+                error: 'Cobalt API request failed',
+                details: data
+            });
+        }
+
+        return res.json(data);
 
     } catch (error) {
-        console.error("Backend Error:", error);
-        res.status(500).json({ error: "Server error. Please try again later." });
+        console.error('Backend Error:', error);
+
+        return res.status(500).json({
+            error: 'Internal server error',
+            message: error.message
+        });
     }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+});
